@@ -5521,6 +5521,37 @@ class DedicatedServerOrder(Base):
         return self.status in (DedicatedServerStatus.PENDING.value, DedicatedServerStatus.SETTING_UP.value)
 
 
+class RouterOrder(Base):
+    __tablename__ = 'router_orders'
+
+    id = Column(String(36), primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False, index=True)
+    method = Column(Integer, nullable=False)
+    sku = Column(String(16), nullable=False)
+    rub = Column(Integer, nullable=False)
+    delivery_rub = Column(Integer, nullable=False, default=0, server_default="0")
+    recipient = Column(String(150), nullable=False)
+    phone = Column(String(16), nullable=False)
+    country = Column(String(2), nullable=False)
+    city = Column(Integer, nullable=False)
+    pickup = Column(String(64), nullable=False)
+    address = Column(Text, nullable=False)
+    status = Column(String(24), nullable=False, default='pending', index=True)
+    payment_id = Column(String(128), unique=True)
+    pay_url = Column(Text)
+    tracking = Column(String(32))
+    notified = Column(Boolean, nullable=False, default=False)
+    created = Column(AwareDateTime(), nullable=False, default=func.now())
+    paid_at = Column(AwareDateTime())
+
+
+class RouterStoryView(Base):
+    __tablename__ = 'router_story_views'
+
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    visit = Column(String(36), primary_key=True)
+
+
 class HalloweenUserState(Base):
     """Состояние пользователя в Хэллоуинском ивенте (тапалка, прокачка, сладость/гадость)."""
 

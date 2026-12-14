@@ -730,6 +730,12 @@ class PlategaPaymentMixin:
             )
 
         if not payment:
+            if transaction_id:
+                from app.services.router_sales import handle_router_callback
+
+                handled = await handle_router_callback(db, transaction_id)
+                if handled is not None:
+                    return handled
             logger.warning('Platega webhook: платеж не найден', transaction_id=transaction_id)
             return False
 

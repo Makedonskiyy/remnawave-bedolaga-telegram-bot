@@ -650,6 +650,14 @@ class Settings(BaseSettings):
     TRIBUTE_WEBHOOK_HOST: str = '0.0.0.0'
     TRIBUTE_WEBHOOK_PORT: int = 8081
 
+    ROUTER_SALES_ENABLED: bool = False
+    CDEK_CLIENT_ID: str = ''
+    CDEK_ROUTER_ORIGIN: int = 44
+    CDEK_ROUTER_WEIGHT: int = 1000
+    CDEK_ROUTER_TARIFF: int = 136
+    CDEK_ROUTER_BOXES: dict[str, list[int]] = {}
+    CDEK_CLIENT_SECRET: str = ''
+
     YOOKASSA_ENABLED: bool = False
     YOOKASSA_DISPLAY_NAME: str = 'YooKassa'
     # HTTP socket timeouts for yookassa SDK requests. The SDK itself
