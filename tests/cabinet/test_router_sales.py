@@ -27,7 +27,6 @@ async def test_router_lifecycle(monkeypatch):
     monkeypatch.setattr(api, 'enabled', lambda: True)
     monkeypatch.setattr(api, 'methods', lambda: [2, 11])
     monkeypatch.setattr(api, 'resolve_user_payer', AsyncMock(return_value=None))
-    monkeypatch.setattr(api.cdek, 'points', AsyncMock(return_value=[{'id': 'PVZ', 'name': 'Москва'}]))
     create = AsyncMock(return_value={'transactionId': 'tx', 'redirect': 'https://example.test/pay'})
     monkeypatch.setattr(api.PlategaService, 'create_payment', create)
     buyer = SimpleNamespace(id=1)
@@ -43,18 +42,16 @@ async def test_router_lifecycle(monkeypatch):
             recipient='Иван Иванов',
             phone='+79990000000',
             country='RU',
-            city=44,
+            city='Москва',
             pickup='PVZ',
         )
-        for change in ({'method': 13}, {'pickup': 'tampered'}):
+        for change in ({'method': 13}, {'total_rub': 1}):
             with pytest.raises(HTTPException):
                 await api.checkout(body.model_copy(update=change), db, buyer)
         for _ in range(2):
             assert (await api.checkout(body, db, buyer))['rub'] == 9990
         create.assert_awaited_once()
-        calc = AsyncMock(return_value={'total_sum': 754.1, 'currency': 'RUB'})
-        monkeypatch.setattr(api.cdek, '_get', calc)
-        foreign = body.model_copy(update={'country': 'KZ', 'city': 4756, 'id': uuid4()})
+        foreign = body.model_copy(update={'country': 'KZ', 'city': 'Алматы', 'id': uuid4()})
         with pytest.raises(HTTPException) as changed:
             await api.checkout(foreign, db, buyer)
         assert changed.value.status_code == 409
@@ -90,37 +87,10 @@ async def test_router_lifecycle(monkeypatch):
         await api.dispatch(body.id, api.Dispatch(status='delivered'), db)
         assert (await api.orders(db, buyer))[0]['status'] == 'delivered'
         create.return_value = {'transactionId': 'tx2', 'redirect': 'https://example.test/2'}
-        result = await api.checkout(foreign.model_copy(update={'total_rub': 10745}), db, buyer)
-        assert result['delivery_rub'] == 755 and create.await_args.kwargs['amount'] == 10745
-        assert calc.await_args.kwargs['body']['to_location'] == {'code': 4756}
-        calc.return_value = {'total_sum': 900, 'currency': 'KZT'}
-        with pytest.raises(HTTPException):
-            await api.total_price('KZ', 4756, 'titan')
-        assert await api.total_price('RU', 44, 'light') == {'total_rub': 5000, 'delivery_rub': 0}
+        result = await api.checkout(foreign.model_copy(update={'total_rub': 10990}), db, buyer)
+        assert result['delivery_rub'] == 1000 and create.await_args.kwargs['amount'] == 10990
+        assert api.total_price('RU', 'light') == {'total_rub': 5000, 'delivery_rub': 0}
     await engine.dispose()
-
-
-@pytest.mark.asyncio
-async def test_cdek_filters(monkeypatch):
-    location = {'country_code': 'RU', 'city_code': 44, 'city': 'Москва', 'address': 'Тест'}
-
-    def point(loc):
-        return {'type': 'PVZ', 'location': loc, 'code': 'X'}
-
-    monkeypatch.setattr(
-        api.cdek,
-        '_get',
-        AsyncMock(
-            return_value=[
-                point(location),
-                point(dict(location, country_code='KZ')),
-                point(dict(location, city_code=45)),
-                dict(point(location), type='POSTAMAT'),
-                dict(point(location), is_handout=False),
-            ]
-        ),
-    )
-    assert await api.cdek.points('RU', 44) == [{'id': 'X', 'name': 'Москва, Тест', 'hours': None}]
 
 
 def test_migration_round_trip():

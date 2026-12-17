@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.cabinet.dependencies import get_cabinet_db, get_current_admin_user, get_current_cabinet_user
 from app.config import settings
 from app.database.models import RouterOrder, RouterStoryView, User
-from app.services import cdek
 from app.services.payment.payer_identity import resolve_user_payer
 from app.services.platega_service import PlategaService
 from app.services.rbac_bootstrap_service import is_user_admin_by_env
@@ -61,22 +60,12 @@ async def viewed(visit: UUID, db: DB, user: Buyer):
     return {'views': count}
 
 
-@router.get('/cities')
-async def cities(country: cdek.Country, q: Annotated[str, Query(min_length=2, max_length=80)], user: Buyer):
-    available()
-    if len(q.strip()) < 2:
-        raise HTTPException(422)
-    return await cdek.cities(country, q)
+Country = Literal['RU', 'KZ', 'KG', 'AM', 'BY']
+DELIVERY_RUB = {'RU': 0, 'BY': 700, 'KZ': 1000, 'KG': 1500, 'AM': 1500}
 
 
-@router.get('/points')
-async def points(country: cdek.Country, city: Annotated[int, Query(gt=0)], user: Buyer):
-    available()
-    return await cdek.points(country, city)
-
-
-async def total_price(country, city, sku):
-    delivery = await cdek.delivery_rub(country, city, sku)
+def total_price(country, sku):
+    delivery = DELIVERY_RUB[country]
     total = PRODUCTS[sku][1] + delivery
     if not settings.PLATEGA_MIN_AMOUNT_KOPEKS <= total * 100 <= settings.PLATEGA_MAX_AMOUNT_KOPEKS:
         raise HTTPException(422, 'Сумма вне лимитов оплаты. Обратитесь в поддержку.')
@@ -84,11 +73,9 @@ async def total_price(country, city, sku):
 
 
 @router.get('/quote')
-async def quote(
-    country: cdek.Country, city: Annotated[int, Query(gt=0)], sku: Literal['light', 'standard', 'titan'], user: Buyer
-):
+async def quote(country: Country, sku: Literal['light', 'standard', 'titan'], user: Buyer):
     available()
-    return await total_price(country, city, sku)
+    return total_price(country, sku)
 
 
 class Checkout(BaseModel):
@@ -98,9 +85,22 @@ class Checkout(BaseModel):
     sku: Literal['light', 'standard', 'titan']
     recipient: str = Field(min_length=3, max_length=150)
     phone: str = Field(pattern=r'^\+[1-9][0-9]{8,14}$')
-    country: cdek.Country
-    city: int = Field(gt=0)
-    pickup: str = Field(min_length=1, max_length=64)
+    country: Country
+    city: str = Field(min_length=2, max_length=100)
+    pickup: str = Field(min_length=3, max_length=180)
+
+    @field_validator('city', 'pickup')
+    @classmethod
+    def destination(cls, value, info):
+        if not value.isprintable():
+            raise ValueError('Проверьте адрес')
+        value = ' '.join(value.split())
+        if info.field_name == 'city':
+            if sum(c.isalpha() for c in value) < 2:
+                raise ValueError('Укажите город')
+        elif sum(c.isalnum() for c in value) < 3:
+            raise ValueError('Укажите адрес или код ПВЗ')
+        return value
 
     @field_validator('recipient')
     @classmethod
@@ -180,12 +180,10 @@ async def checkout(body: Checkout, db: DB, user: Buyer):
         raise HTTPException(422, 'Выберите способ оплаты')
     uid, key = user.id, str(body.id)
     data = body.model_dump(exclude={'id', 'total_rub'})
-    points_list = await cdek.points(body.country, body.city)
-    address = next((p['name'] for p in points_list if p['id'] == body.pickup), None)
-    if not address:
-        raise HTTPException(422, 'Выберите действующий ПВЗ')
+    # Keep the legacy integer city and short pickup columns for existing orders.
+    data.update(city=0, pickup='ПВЗ', address=f'{body.city}, {body.pickup}')
     previous = await db.get(RouterOrder, key)
-    price = None if previous else await total_price(body.country, body.city, body.sku)
+    price = None if previous else total_price(body.country, body.sku)
     await db.scalar(select(User.id).filter_by(id=uid).with_for_update())
     order = await db.get(RouterOrder, key, with_for_update=True)
     if order:
@@ -202,9 +200,7 @@ async def checkout(body: Checkout, db: DB, user: Buyer):
         )
         if pending >= 5:
             raise HTTPException(409, 'У вас уже 5 неоплаченных заказов. Откройте «Мои заказы».')
-        order = RouterOrder(
-            **data, id=key, user_id=uid, address=address, rub=price['total_rub'], delivery_rub=price['delivery_rub']
-        )
+        order = RouterOrder(**data, id=key, user_id=uid, rub=price['total_rub'], delivery_rub=price['delivery_rub'])
         db.add(order)
         await db.commit()
         order = await db.get(RouterOrder, key, with_for_update=True, populate_existing=True)

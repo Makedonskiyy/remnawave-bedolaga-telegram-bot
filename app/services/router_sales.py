@@ -21,8 +21,6 @@ def methods():
 def enabled():
     return bool(
         settings.ROUTER_SALES_ENABLED
-        and settings.CDEK_CLIENT_ID
-        and settings.CDEK_CLIENT_SECRET
         and settings.is_platega_enabled()
         and methods()
         and settings.PLATEGA_CURRENCY == 'RUB'
@@ -53,7 +51,7 @@ async def notify(db, order_id):
                 text=(
                     f'📦 Оплачен Triton Router · {order.id[:8]}\nCudy {PRODUCTS[order.sku][0]} · {order.rub} ₽\n'
                     f'Кабинет {order.user_id} · Telegram {tg_id or "не привязан"}\n'
-                    f'СДЭК · {order.delivery_rub} ₽ · {order.country} · {order.pickup}\nКонтакты в кабинете → Triton Routers → Все заказы'
+                    f'СДЭК · {order.delivery_rub} ₽ · {order.country} · ПВЗ указан в заказе\nКонтакты в кабинете → Triton Routers → Все заказы'
                 ),
             )
     except Exception as exc:
