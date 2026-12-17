@@ -112,3 +112,19 @@ help: ## Показать список доступных команд
 	@echo ""
 	@awk -F':.*## ' '/^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@echo ""
+
+.PHONY: reload-all
+reload-all: ## Обновить кабинет из GitHub и пересобрать оба приложения после git pull в папке бота
+	@set -eu; \
+	dir=$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' cabinet_frontend 2>/dev/null || true); \
+	if [ ! -d "$$dir" ] || [ ! -f "$$dir/docker-compose.yml" ]; then \
+		echo "Не найдена папка кабинета. Проверьте контейнер cabinet_frontend на этом сервере."; exit 1; \
+	fi; \
+	echo "Обновляем кабинет в $$dir"; \
+	git -C "$$dir" pull --ff-only; \
+	if [ ! -f "$$dir/Makefile" ]; then echo "В кабинете нет Makefile. Проверьте ветку triton-cabinet/main."; exit 1; fi; \
+	docker compose build bot; \
+	(cd "$$dir" && docker compose build cabinet-frontend); \
+	docker compose up -d --no-deps --force-recreate --wait --wait-timeout 240 bot; \
+	(cd "$$dir" && docker compose up -d --no-deps --force-recreate --wait --wait-timeout 150 cabinet-frontend); \
+	echo "Бот и кабинет запущены."
