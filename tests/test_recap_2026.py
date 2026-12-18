@@ -184,9 +184,32 @@ class RecapTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity['activeDays'], 2)
         self.assertEqual(activity['eligibleDays'], 3)
         traffic, activity = aggregate(a, c, [(a, {a: 10, c: 20})])
-        self.assertIsNone(activity)
+        self.assertFalse(traffic['complete'])
+        self.assertEqual(activity['activeDays'], 1)
         self.assertEqual(traffic['from'], str(c))
         self.assertEqual(traffic['bytes'], 20)
+
+    async def test_partial_panel(self):
+        from unittest.mock import AsyncMock
+
+        from app.services.recap_2026 import read_profiles
+
+        api = AsyncMock()
+        start, end = date(2026, 1, 1), date(2026, 12, 31)
+        api.get_bandwidth_stats_user.side_effect = [
+            ValueError('range'),
+            {'categories': ['2026-12-30', '2026-12-31'], 'series': [{'id': 9, 'data': ['123', 42.0]}]},
+        ]
+        traffic, activity, total = await read_profiles(api, [(None, start), (5, start)], start, end)
+        self.assertEqual(traffic['bytes'], 165)
+        self.assertEqual(traffic['peakDay'], '2026-12-30')
+        self.assertFalse(traffic['complete'])
+        self.assertTrue(traffic['partialProfiles'])
+        self.assertEqual(activity['activeDays'], 2)
+        self.assertIsNone(total)
+        api.get_bandwidth_stats_user.side_effect = ValueError('missing stats')
+        api.get_user_by_id.return_value = SimpleNamespace(lifetime_used_traffic_bytes=99999)
+        self.assertEqual(await read_profiles(api, [(5, start)], start, end), (None, None, 99999))
 
     async def test_ledger(self):
         def payment(uid, paid, original, desc='Покупка тарифа VPN', kind='subscription_payment'):

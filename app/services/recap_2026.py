@@ -51,8 +51,13 @@ def series_days(stats, first, last):
         raise ValueError('duplicate dates')
     nodes = {}
     for row in rows:
-        values = row['data']
-        node = row['uuid']
+        values = [
+            int(v)
+            if (isinstance(v, str) and v.isascii() and v.isdecimal()) or (type(v) is float and v.is_integer())
+            else v
+            for v in row['data']
+        ]
+        node = row.get('uuid') or row.get('id')
         if not node or len(values) != len(dates) or (node in nodes and nodes[node] != values):
             raise ValueError('ambiguous series')
         nodes[node] = values
@@ -72,7 +77,9 @@ def aggregate(first, last, profiles):
         if relevant and all(day in values for values in relevant):
             daily[day] = sum(values[day] for values in relevant)
         elif daily:
-            break
+            if any(daily.values()):
+                break
+            daily.clear()
         day -= timedelta(days=1)
     if not daily or not sum(daily.values()):
         return None, None
@@ -94,41 +101,81 @@ def aggregate(first, last, profiles):
         'bytes': sum(daily.values()),
         'monthlyBytes': monthly,
     }
-    activity = (
-        {'activeDays': sum(active), 'eligibleDays': len(daily), 'monthlyActiveDays': active} if complete else None
-    )
+    if len(daily) > 1:
+        peak = max(daily, key=daily.get)
+        traffic.update(peakDay=peak.isoformat(), peakBytes=daily[peak])
+    activity = {'activeDays': sum(active), 'eligibleDays': len(daily), 'monthlyActiveDays': active}
     return traffic, activity
+
+
+async def read_profiles(api, links, first, last):
+    """Bound retries and retain verified observations if another profile is missing."""
+    profiles = []
+    lifetime = 0
+    try:
+        async with asyncio.timeout(8):
+            for panel_id, since in links:
+                if not panel_id:
+                    continue
+                recent = max(since, last - timedelta(days=29))
+                for start in dict.fromkeys((since, recent)):
+                    try:
+                        async with asyncio.timeout(3):
+                            response = await api.get_bandwidth_stats_user(panel_id, start.isoformat(), last.isoformat())
+                        daily = series_days(response, start, last)
+                        if daily:
+                            profiles.append((since, daily))
+                            break
+                    except Exception as exc:
+                        logger.warning('recap_series_failed', reason=type(exc).__name__)
+            if not any(any(daily.values()) for _, daily in profiles):
+                for panel_id, _ in links:
+                    if not panel_id:
+                        continue
+                    try:
+                        async with asyncio.timeout(1.5):
+                            profile = await api.get_user_by_id(panel_id)
+                        lifetime += max(0, int(profile.lifetime_used_traffic_bytes or 0))
+                    except Exception as exc:
+                        logger.warning('recap_counter_failed', reason=type(exc).__name__)
+    except TimeoutError:
+        logger.warning('recap_series_timeout')
+    if not profiles:
+        return None, None, lifetime or None
+    traffic, activity = aggregate(first, last, profiles)
+    if traffic and len(profiles) != len(links):
+        traffic.update(complete=False, partialProfiles=True)
+    return traffic, activity, lifetime or None
 
 
 async def panel_report(links, first, last, key):
     from app.services.remnawave_service import RemnaWaveService
 
     try:
-        async with asyncio.timeout(9), LIMIT, RemnaWaveService().get_api_client() as api:
-            profiles = []
-            for panel_id, since in links:
-                stats = await api.get_bandwidth_stats_user(panel_id, since.isoformat(), last.isoformat())
-                daily = series_days(stats, since, last)
-                if not daily:
-                    return None, None
-                profiles.append((since, daily))
-            result = aggregate(first, last, profiles)
-        if result[0]:
-            await cache.set(key, result, expire=300)
-        return result
+        async with asyncio.timeout(10), LIMIT, RemnaWaveService().get_api_client() as api:
+            result = await read_profiles(api, links, first, last)
     except Exception as exc:
         logger.warning('recap_panel_unavailable', reason=type(exc).__name__)
-        return None, None
+        return None, None, None
+    if result[0]:
+        try:
+            await cache.set(key, result, expire=300 if result[0]['complete'] else 60)
+        except Exception as exc:
+            logger.warning('recap_cache_unavailable', reason=type(exc).__name__)
+    return result
 
 
 async def traffic_for(uid, links, first, last):
-    if not links or any(not pid for pid, _ in links):
-        return None, None
+    if not any(pid for pid, _ in links):
+        return None, None, None
     fingerprint = sha256(repr((links, first, last)).encode()).hexdigest()
-    key = f'recap:v1:{YEAR}:{uid}:{fingerprint}'
-    hit = await cache.get(key)
-    if hit:
-        return hit
+    key = f'recap:v2:{YEAR}:{uid}:{fingerprint}'
+    try:
+        hit = await cache.get(key)
+        if hit:
+            return hit
+    except Exception as exc:
+        logger.warning('recap_cache_unavailable', reason=type(exc).__name__)
     if key not in pending:
         task = asyncio.create_task(panel_report(links, first, last, key))
         pending[key] = task
@@ -179,7 +226,13 @@ async def payments_for(db, uid, now):
             original is None
             and event not in ('purchase', 'renewal')
             and not description.startswith(
-                ('покупка тарифа ', 'продление подписки', 'покупка подписки', 'активация суточного тарифа')
+                (
+                    'покупка тарифа ',
+                    'продление тарифа ',
+                    'продление подписки',
+                    'покупка подписки',
+                    'активация суточного тарифа',
+                )
             )
         ):
             unclassified.add(tid)
@@ -211,6 +264,7 @@ async def build_report(db, user, now):
     now = min(now, YEAR_END)
     first, last = max(joined, JAN.date()), min(local_day(now), YEAR_END.date() - timedelta(days=1))
     links = []
+    plans = []
     rows = await db.execute(
         select(Subscription.remnawave_id, Subscription.created_at)
         .where(Subscription.user_id == uid)
@@ -220,10 +274,14 @@ async def build_report(db, user, now):
         if created and created >= YEAR_END:
             continue
         if not created or created > now:
-            links.clear()
-            break
+            links.append((None, first))
+            continue
+        if JAN <= created < YEAR_END:
+            plans.append(local_day(created))
         links.append((panel_id, max(first, local_day(created))))
-    if not settings.is_multi_tariff_enabled() and getattr(user, 'remnawave_id', None):
+    if getattr(user, 'remnawave_id', None) and (
+        not settings.is_multi_tariff_enabled() or not any(pid for pid, _ in links)
+    ):
         # A legacy panel account may be shared by multiple historical subscription rows.
         links = [(user.remnawave_id, first)]
     elif links:
@@ -234,11 +292,13 @@ async def build_report(db, user, now):
     payments = await payments_for(db, uid, now)
     # Release the read transaction before waiting for the external panel.
     await db.rollback()
-    traffic, activity = await traffic_for(uid, links, first, last)
+    traffic, activity, lifetime = await traffic_for(uid, links, first, last)
     return {
         'year': YEAR,
         'asOf': now.astimezone(UTC).isoformat(),
         'joinedOn': joined.isoformat(),
+        'firstPlanOn': min(plans).isoformat() if plans else None,
+        'lifetimeBytes': lifetime,
         'tenureDays': (last - joined).days + 1,
         'traffic': traffic,
         'activity': activity,
