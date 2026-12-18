@@ -77,6 +77,7 @@ async def create_transaction(
     created_at: datetime | None = None,
     *,
     commit: bool = True,
+    original_price_kopeks: int | None = None,
 ) -> Transaction:
     # SUBSCRIPTION_PAYMENT / GIFT_PAYMENT — always store as negative (debit from user balance)
     # Keep original for downstream consumers (events, contests)
@@ -95,6 +96,7 @@ async def create_transaction(
         user_id=user_id,
         type=type.value,
         amount_kopeks=stored_amount,
+        original_price_kopeks=original_price_kopeks,
         description=description,
         payment_method=payment_method.value if payment_method else None,
         external_id=external_id,

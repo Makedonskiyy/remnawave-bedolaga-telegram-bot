@@ -36,6 +36,8 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 from sqlalchemy.sql import func
 
+from app.database.winter_schema_0141 import declare as declare_winter_2027
+
 
 class AwareDateTime(TypeDecorator):
     """DateTime that auto-converts naive values to UTC-aware on load from DB.
@@ -56,6 +58,7 @@ class AwareDateTime(TypeDecorator):
 
 
 Base = declarative_base()
+declare_winter_2027(Base.metadata)
 
 
 server_squad_promo_groups = Table(
@@ -3041,6 +3044,7 @@ class TrafficPurchase(Base):
 
 class Transaction(Base):
     __tablename__ = 'transactions'
+    original_price_kopeks = Column(Integer, nullable=True)
     __table_args__ = (
         UniqueConstraint('external_id', 'payment_method', name='uq_transaction_external_id_method'),
         Index('ix_transactions_type_created_completed', 'type', 'created_at', 'is_completed'),
@@ -5543,6 +5547,25 @@ class RouterOrder(Base):
     notified = Column(Boolean, nullable=False, default=False)
     created = Column(AwareDateTime(), nullable=False, default=func.now())
     paid_at = Column(AwareDateTime())
+
+
+class RecapPlay(Base):
+    __tablename__ = 'recap_plays'
+
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    year = Column(Integer, primary_key=True)
+    view_id = Column(String(36), primary_key=True)
+    started_at = Column(AwareDateTime(), nullable=False)
+    finished_at = Column(AwareDateTime(), nullable=True)
+
+
+class RecapView(Base):
+    __tablename__ = 'recap_views'
+
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    year = Column(Integer, primary_key=True)
+    invited_at = Column(AwareDateTime(), nullable=False)
+    finished_at = Column(AwareDateTime(), nullable=True)
 
 
 class RouterStoryView(Base):

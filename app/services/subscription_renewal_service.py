@@ -577,6 +577,7 @@ class SubscriptionRenewalService:
                 user_id=user.id,
                 type=TransactionType.SUBSCRIPTION_PAYMENT,
                 amount_kopeks=final_total,
+                original_price_kopeks=getattr(pricing, 'original_total', None),
                 description=description_text,
                 payment_method=payment_method,
             )

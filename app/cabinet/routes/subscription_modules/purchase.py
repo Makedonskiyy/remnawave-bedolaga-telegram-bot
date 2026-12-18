@@ -963,6 +963,7 @@ async def purchase_tariff(
             user_id=user.id,
             type=TransactionType.SUBSCRIPTION_PAYMENT,
             amount_kopeks=price_kopeks,
+            original_price_kopeks=original_price,
             description=description,
             payment_method=PaymentMethod.BALANCE,
         )

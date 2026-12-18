@@ -48,6 +48,17 @@ async def get_main_menu_keyboard_async(
     Если MENU_LAYOUT_ENABLED=True, использует конфигурацию из БД.
     Иначе делегирует в синхронную версию.
     """
+    async def seasonal(keyboard):
+        from app.services.winter_2027 import END, START, active, config
+        from app.utils.miniapp_buttons import build_cabinet_url
+
+        now = datetime.now(UTC)
+        if START <= now < END and active(await config(db), now):
+            url = build_cabinet_url('/events/ny-2027?source=bot')
+            if url.startswith('https://'):
+                keyboard.inline_keyboard.insert(0, [InlineKeyboardButton(text='🎄 Новогодний ивент', web_app=types.WebAppInfo(url=url))])
+        return keyboard
+
     if settings.MENU_LAYOUT_ENABLED:
         from app.services.menu_layout_service import MenuContext, MenuLayoutService
 
@@ -138,10 +149,10 @@ async def get_main_menu_keyboard_async(
             has_autopay=has_autopay,
         )
 
-        return await MenuLayoutService.build_keyboard(db, context)
+        return await seasonal(await MenuLayoutService.build_keyboard(db, context))
 
     # Fallback на синхронную версию
-    return get_main_menu_keyboard(
+    return await seasonal(get_main_menu_keyboard(
         language=language,
         is_admin=is_admin,
         has_had_paid_subscription=has_had_paid_subscription,
@@ -153,7 +164,7 @@ async def get_main_menu_keyboard_async(
         has_saved_cart=has_saved_cart,
         is_moderator=is_moderator,
         custom_buttons=custom_buttons,
-    )
+    ))
 
 
 _LANGUAGE_DISPLAY_NAMES = {

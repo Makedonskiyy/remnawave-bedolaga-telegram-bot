@@ -195,6 +195,7 @@ async def main():
 
     web_app = None
     monitoring_task = None
+    winter_task = None
     maintenance_task = None
     version_check_task = None
     traffic_monitoring_task = None
@@ -711,6 +712,8 @@ async def main():
             success_message='Служба мониторинга запущена',
         ) as stage:
             monitoring_task = asyncio.create_task(monitoring_service.start_monitoring())
+            from app.services.winter_worker import run as winter_worker
+            winter_task = asyncio.create_task(winter_worker(bot))
             stage.log(f'Интервал опроса: {settings.MONITORING_INTERVAL}с')
 
         async with timeline.stage(
@@ -1069,6 +1072,9 @@ async def main():
             except asyncio.CancelledError:
                 pass
 
+        if winter_task:
+            winter_task.cancel()
+            await asyncio.gather(winter_task, return_exceptions=True)
         if funnel_worker_task and not funnel_worker_task.done():
             logger.info('ℹ️ Остановка воркера маркетинговых воронок...')
             try:

@@ -1541,6 +1541,9 @@ class Settings(BaseSettings):
 
     # Cabinet (Personal Account) settings
     CABINET_ENABLED: bool = False
+    RECAP_2026_ENABLED: bool = True
+    WINTER_2027_DISABLED: bool = False
+    WINTER_2027_DECOR: bool = True
     CABINET_JWT_SECRET: str | None = None
     CABINET_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     CABINET_REFRESH_TOKEN_EXPIRE_DAYS: int = 7

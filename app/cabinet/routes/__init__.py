@@ -74,6 +74,9 @@ from .partner_application import router as partner_application_router
 from .polls import router as polls_router
 from .promo import router as promo_router
 from .promocode import router as promocode_router
+from .recap_2026 import router as recap_router
+from .winter_2027 import router as winter_router
+from .recap_analytics import router as recap_analytics_router
 from .referral import router as referral_router
 from .reminders import router as reminders_router
 from .site_verification import router as site_verification_router
@@ -111,6 +114,9 @@ router.include_router(subscription_router)
 router.include_router(multi_tariff_subscription_router)
 router.include_router(balance_router)
 router.include_router(referral_router)
+router.include_router(recap_router)
+router.include_router(winter_router)
+router.include_router(recap_analytics_router)
 router.include_router(dedicated_servers_router)
 
 # Apple IAP routes
